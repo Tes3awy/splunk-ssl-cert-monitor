@@ -1,152 +1,261 @@
-<dashboard version="1.1" theme="dark">
-  <label>Security Audit</label>
-  <description>Audit weak ciphers, deprecated TLS protocols, self-signed certificates, and
-    revocation anomalies.</description>
-
-  <!-- Row 1: Insecure Protocols & Ciphers -->
-  <row>
-    <panel>
-      <table>
-        <title>Insecure Protocol &amp; Weak Cipher Suite Audit</title>
-        <search>
-          <query>
-            `ssl_cert_index` `ssl_cert_sourcetype` status!="CONNECTION_ERROR"
-            | eval ssl_version = coalesce(ssl_version, negotiated_tls_version),
-            ssl_cipher = coalesce(ssl_cipher, cipher)
-            | stats latest(ssl_version) as ssl_version,
-            latest(ssl_cipher) as ssl_cipher,
-            latest(has_legacy_tls) as has_legacy_tls,
-            latest(legacy_protocols_supported) as legacy_protocols_supported,
-            latest(issuer_cn) as issuer_cn,
-            latest(_time) as last_seen
-            by dest, dest_port, sni
-            | eval legacy_str = mvjoin(legacy_protocols_supported, ", ")
-            | search ssl_version IN ("TLSv1", "TLSv1.0", "TLS 1.0", "TLSv1.1", "TLS 1.1", "SSLv2",
-            "SSLv3")
-            OR has_legacy_tls=true
-            OR has_legacy_tls="true"
-            OR ssl_cipher="*RC4*"
-            OR ssl_cipher="*3DES*"
-            OR ssl_cipher="*DES*"
-            OR ssl_cipher="*NULL*"
-            OR ssl_cipher="*MD5*"
-            OR ssl_cipher="*EXP*"
-            OR ssl_cipher="*anon*"
-            | eval Target = dest . ":" . dest_port,
-            Risk_Reason = case(
-            has_legacy_tls=true OR has_legacy_tls="true", "Legacy Protocols Enabled (" .
-            coalesce(legacy_str, "TLS 1.0/1.1") . ")",
-            ssl_version IN ("TLSv1", "TLSv1.0", "TLS 1.0", "TLSv1.1", "TLS 1.1", "SSLv2", "SSLv3"),
-            "Deprecated Negotiated Protocol (" . ssl_version . ")",
-            true(), "Weak / Insecure Cipher Suite"
-            ),
-            last_seen = strftime(last_seen, "%Y-%m-%d %H:%M:%S UTC")
-            | table Target, sni, ssl_version, ssl_cipher, Risk_Reason, issuer_cn, last_seen
-            | rename Target as "Endpoint",
-            sni as "SNI",
-            ssl_version as "Negotiated Protocol",
-            ssl_cipher as "Negotiated Cipher",
-            Risk_Reason as "Identified Vulnerability",
-            issuer_cn as "CA Issuer",
-            last_seen as "Audit Timestamp"
-          </query>
-          <earliest>-7d@h</earliest>
-          <latest>now</latest>
-        </search>
-        <option name="count">10</option>
-        <option name="drilldown">none</option>
-      </table>
-    </panel>
-  </row>
-
-  <!-- Row 2: Self-Signed & Non-CA Certificates Audit -->
-  <row>
-    <panel>
-      <table>
-        <title>Self-Signed &amp; Untrusted Identity Audit</title>
-        <search>
-          <query>
-            `ssl_cert_index` `ssl_cert_sourcetype` status!="CONNECTION_ERROR"
-            | stats latest(is_self_signed) as is_self_signed,
-            latest(subject_cn) as subject_cn,
-            latest(issuer_cn) as issuer_cn,
-            latest(signature_algorithm) as signature_algorithm,
-            latest(days_remaining) as days_remaining,
-            latest(valid_to) as valid_to,
-            latest(_time) as last_seen
-            by dest, dest_port, sni
-            | where is_self_signed=true OR is_self_signed="true" OR is_self_signed=1
-            | eval Endpoint = dest . ":" . dest_port,
-            Days_Left = if(isnotnull(days_remaining), round(days_remaining, 1), "N/A"),
-            last_seen = strftime(last_seen, "%Y-%m-%d %H:%M:%S %Z")
-            | sort days_remaining asc
-            | table Endpoint, sni, subject_cn, issuer_cn, signature_algorithm, Days_Left, valid_to,
-            last_seen
-            | rename sni as "SNI",
-            subject_cn as "Common Name",
-            issuer_cn as "Issuer",
-            signature_algorithm as "Signature Algorithm",
-            Days_Left as "Days Remaining",
-            valid_to as "Valid Until",
-            last_seen as "Last Detected"
-          </query>
-          <earliest>-7d@d</earliest>
-          <latest>now</latest>
-        </search>
-        <option name="count">10</option>
-        <option name="wrap">true</option>
-        <option name="drilldown">none</option>
-      </table>
-    </panel>
-  </row>
-
-  <!-- Row 3: OCSP Revocation & Connection Failures -->
-  <row>
-    <panel>
-      <table>
-        <title>Revocation &amp; Endpoint Handshake Failure Log</title>
-        <search>
-          <query>
-            `ssl_cert_index` `ssl_cert_sourcetype`
-            | eval error_message = coalesce(error, error_message)
-            | stats count,
-            latest(status) as status,
-            latest(revocation_status) as revocation_status,
-            latest(revocation_reason) as revocation_reason,
-            latest(error_message) as error_message,
-            latest(_time) as last_seen
-            by dest, dest_port, sni
-            | where (NOT status IN ("VALID", "EXPIRING_WARNING", "EXPIRING_CRITICAL")) OR
-            revocation_status="REVOKED"
-            | eval Endpoint = dest . ":" . dest_port,
-            Issue_Detail = case(
-            revocation_status="REVOKED", "Certificate Revoked: " . coalesce(revocation_reason,
-            "Reason Unspecified"),
-            isnotnull(error_message) AND error_message!="" AND error_message!="null", error_message,
-            status="CONNECTION_ERROR", "Endpoint Unreachable / Connection Timeout",
-            status="EXPIRED", "Certificate Expired",
-            true(), status
-            ),
-            last_seen = strftime(last_seen, "%Y-%m-%d %H:%M:%S %Z")
-            | sort - count
-            | table Endpoint, sni, status, revocation_status, Issue_Detail, count, last_seen
-            | rename sni as "SNI",
-            status as "Status",
-            revocation_status as "OCSP State",
-            Issue_Detail as "Failure / Revocation Reason",
-            count as "Total Probes Evaluated",
-            last_seen as "Last Detected"
-          </query>
-          <earliest>-24h@h</earliest>
-          <latest>now</latest>
-        </search>
-        <option name="count">10</option>
-        <option name="wrap">true</option>
-        <option name="drilldown">none</option>
-        <format type="color" field="Status">
-          <colorPalette type="map">{"REVOKED": #b71c1c, "CONNECTION_ERROR": #fb8c00}</colorPalette>
-        </format>
-      </table>
-    </panel>
-  </row>
+<dashboard version="2" theme="dark">
+    <label>Security Audit</label>
+    <description>Audit weak ciphers, deprecated TLS protocols, self-signed certificates, and revocation anomalies.</description>
+    <definition><![CDATA[
+{
+    "title": "Security Audit",
+    "description": "Audit weak ciphers, deprecated TLS protocols, self-signed certificates, and revocation anomalies.",
+    "dataSources": {
+        "ds_audit_valid_base": {
+            "type": "ds.search",
+            "options": {
+                "query": "`ssl_cert_monitor_events` status!=\"CONNECTION_ERROR\" | fields dest, dest_port, sni, ssl_version, negotiated_tls_version, ssl_cipher, cipher, has_legacy_tls, legacy_protocols_supported, is_self_signed, subject_cn, issuer_cn, signature_algorithm, days_remaining, valid_to, _time | eval ssl_version = coalesce(ssl_version, negotiated_tls_version), ssl_cipher = coalesce(ssl_cipher, cipher) | stats latest(ssl_version) as ssl_version, latest(ssl_cipher) as ssl_cipher, latest(has_legacy_tls) as has_legacy_tls, latest(legacy_protocols_supported) as legacy_protocols_supported, latest(is_self_signed) as is_self_signed, latest(subject_cn) as subject_cn, latest(issuer_cn) as issuer_cn, latest(signature_algorithm) as signature_algorithm, latest(days_remaining) as days_remaining, latest(valid_to) as valid_to, latest(_time) as last_seen by dest, dest_port, sni",
+                "queryParameters": {
+                    "earliest": "-7d@d",
+                    "latest": "now"
+                }
+            },
+            "name": "Audit Valid Probes Base"
+        },
+        "ds_audit_insecure_crypto": {
+            "type": "ds.chain",
+            "options": {
+                "extend": "ds_audit_valid_base",
+                "query": "| `ssl_cert_weak_cipher_eval` | where `ssl_cert_insecure_crypto_filter` | eval legacy_str = mvjoin(legacy_protocols_supported, \", \"), Target = dest . \":\" . dest_port, Risk_Reason = case(is_legacy_enabled=1, \"Legacy Protocols Enabled (\" . coalesce(legacy_str, \"TLS 1.0/1.1\") . \")\", is_deprecated_tls=1, \"Deprecated Negotiated Protocol (\" . ssl_version . \")\", true(), \"Weak / Insecure Cipher Suite\"), last_seen = strftime(last_seen, \"%Y-%m-%d %H:%M:%S UTC\") | table Target, sni, ssl_version, ssl_cipher, Risk_Reason, issuer_cn, last_seen | rename Target as \"Endpoint\", sni as \"SNI\", ssl_version as \"Negotiated Protocol\", ssl_cipher as \"Negotiated Cipher\", Risk_Reason as \"Identified Vulnerability\", issuer_cn as \"CA Issuer\", last_seen as \"Audit Timestamp\""
+            },
+            "name": "Insecure Protocol and Weak Cipher Audit"
+        },
+        "ds_audit_self_signed": {
+            "type": "ds.chain",
+            "options": {
+                "extend": "ds_audit_valid_base",
+                "query": "| where is_self_signed=true OR is_self_signed=\"true\" OR is_self_signed=1 | eval Endpoint = dest . \":\" . dest_port, Days_Left = if(isnotnull(days_remaining), round(days_remaining, 1), \"N/A\"), last_seen = strftime(last_seen, \"%Y-%m-%d %H:%M:%S %Z\") | sort days_remaining asc | table Endpoint, sni, subject_cn, issuer_cn, signature_algorithm, Days_Left, valid_to, last_seen | rename sni as \"SNI\", subject_cn as \"Common Name\", issuer_cn as \"Issuer\", signature_algorithm as \"Signature Algorithm\", Days_Left as \"Days Remaining\", valid_to as \"Valid Until\", last_seen as \"Last Detected\""
+            },
+            "name": "Self-Signed and Untrusted Identity Audit"
+        },
+        "ds_audit_failures": {
+            "type": "ds.search",
+            "options": {
+                "query": "`ssl_cert_monitor_events` | fields dest, dest_port, sni, status, revocation_status, revocation_reason, error, error_message, _time | eval error_message = coalesce(error, error_message) | stats count, latest(status) as status, latest(revocation_status) as revocation_status, latest(revocation_reason) as revocation_reason, latest(error_message) as error_message, latest(_time) as last_seen by dest, dest_port, sni | where (NOT status IN (\"VALID\", \"EXPIRING_WARNING\", \"EXPIRING_CRITICAL\")) OR revocation_status=\"REVOKED\" | eval Endpoint = dest . \":\" . dest_port, Issue_Detail = case(revocation_status=\"REVOKED\", \"Certificate Revoked: \" . coalesce(revocation_reason, \"Reason Unspecified\"), isnotnull(error_message) AND error_message!=\"\" AND error_message!=\"null\", error_message, status=\"CONNECTION_ERROR\", \"Endpoint Unreachable / Connection Timeout\", status=\"EXPIRED\", \"Certificate Expired\", true(), status), last_seen = strftime(last_seen, \"%Y-%m-%d %H:%M:%S %Z\") | sort - count | table Endpoint, sni, status, revocation_status, Issue_Detail, count, last_seen | rename sni as \"SNI\", status as \"Status\", revocation_status as \"OCSP State\", Issue_Detail as \"Failure / Revocation Reason\", count as \"Total Probes Evaluated\", last_seen as \"Last Detected\"",
+                "queryParameters": {
+                    "earliest": "-24h@h",
+                    "latest": "now"
+                }
+            },
+            "name": "Revocation and Endpoint Handshake Failure Log"
+        }
+    },
+    "visualizations": {
+        "viz_insecure_crypto": {
+            "type": "splunk.table",
+            "title": "Insecure Protocol & Weak Cipher Suite Audit",
+            "dataSources": {
+                "primary": "ds_audit_insecure_crypto"
+            },
+            "options": {
+                "count": 10,
+                "columnFormat": {
+                    "Negotiated Protocol": {
+                        "rowBackgroundColors": "> table | seriesByName('Negotiated Protocol') | matchValue(negotiatedProtocolRowBackgroundColorsEditorConfig)"
+                    }
+                }
+            },
+            "context": {
+                "negotiatedProtocolRowBackgroundColorsEditorConfig": [
+                    {
+                        "match": "SSLv2",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "SSLv3",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "TLSv1",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "TLSv1.0",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "TLS 1.0",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "TLSv1.1",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "TLS 1.1",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "TLSv1.2",
+                        "value": "#118832"
+                    },
+                    {
+                        "match": "TLSv1.3",
+                        "value": "#118832"
+                    }
+                ]
+            }
+        },
+        "viz_self_signed": {
+            "type": "splunk.table",
+            "title": "Self-Signed & Untrusted Identity Audit",
+            "dataSources": {
+                "primary": "ds_audit_self_signed"
+            },
+            "options": {
+                "count": 10,
+                "columnFormat": {
+                    "Days Remaining": {
+                        "rowBackgroundColors": "> table | seriesByName('Days Remaining') | rangeValue(daysRemainingRowBackgroundColorsEditorConfig)"
+                    }
+                }
+            },
+            "context": {
+                "daysRemainingRowBackgroundColorsEditorConfig": [
+                    {
+                        "to": 15,
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "from": 15,
+                        "to": 30,
+                        "value": "#CBA700"
+                    },
+                    {
+                        "from": 30,
+                        "value": "#118832"
+                    }
+                ]
+            }
+        },
+        "viz_revocation_failures": {
+            "type": "splunk.table",
+            "title": "Revocation & Endpoint Handshake Failure Log",
+            "dataSources": {
+                "primary": "ds_audit_failures"
+            },
+            "options": {
+                "count": 10,
+                "columnFormat": {
+                    "Status": {
+                        "rowBackgroundColors": "> table | seriesByName('Status') | matchValue(statusRowBackgroundColorsEditorConfig)"
+                    },
+                    "OCSP State": {
+                        "rowBackgroundColors": "> table | seriesByName('OCSP State') | matchValue(ocspStateRowBackgroundColorsEditorConfig)"
+                    }
+                }
+            },
+            "context": {
+                "statusRowBackgroundColorsEditorConfig": [
+                    {
+                        "match": "REVOKED",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "EXPIRED",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "UNTRUSTED_OR_EXPIRED",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "EXPIRING_CRITICAL",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "HANDSHAKE_FAILURE",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "CONNECTION_ERROR",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "CONNECTION_REFUSED",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "ERROR",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "TIMEOUT",
+                        "value": "#CBA700"
+                    },
+                    {
+                        "match": "EXPIRING_WARNING",
+                        "value": "#CBA700"
+                    },
+                    {
+                        "match": "VALID",
+                        "value": "#118832"
+                    }
+                ],
+                "ocspStateRowBackgroundColorsEditorConfig": [
+                    {
+                        "match": "REVOKED",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "ERROR",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "UNKNOWN",
+                        "value": "#CBA700"
+                    },
+                    {
+                        "match": "GOOD",
+                        "value": "#118832"
+                    }
+                ]
+            }
+        }
+    },
+    "layout": {
+        "type": "grid",
+        "options": {},
+        "structure": [
+            {
+                "item": "viz_insecure_crypto",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 0,
+                    "w": 1440,
+                    "h": 380
+                }
+            },
+            {
+                "item": "viz_self_signed",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 380,
+                    "w": 1440,
+                    "h": 380
+                }
+            },
+            {
+                "item": "viz_revocation_failures",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 760,
+                    "w": 1440,
+                    "h": 380
+                }
+            }
+        ],
+        "globalInputs": []
+    }
+}
+    ]]></definition>
+    <assets><![CDATA[{}]]></assets>
 </dashboard>

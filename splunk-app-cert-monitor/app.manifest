@@ -5,7 +5,7 @@
         "id": {
             "group": null,
             "name": "splunk-app-cert-monitor",
-            "version": "2.2.0"
+            "version": "2.3.0"
         },
         "author": [
             {
@@ -43,7 +43,7 @@
     },
     "dependencies": {
         "TA-cert-monitor": {
-            "version": "2.2.0",
+            "version": "2.3.0",
             "optional": true
         }
     },

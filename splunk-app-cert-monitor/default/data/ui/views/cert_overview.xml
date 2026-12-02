@@ -1,185 +1,442 @@
-<form version="1.1" theme="dark">
-  <label>Executive Overview</label>
-  <description>Real-time lifecycle monitoring, trust chain audit, and revocation analysis.</description>
-
-  <fieldset submitButton="false" autoRun="true">
-    <input type="time" token="time_tok" searchWhenChanged="true">
-      <label>Scan Range</label>
-      <default>
-        <earliest>-24h@h</earliest>
-        <latest>now</latest>
-      </default>
-    </input>
-    <input type="dropdown" token="status_filter" searchWhenChanged="true">
-      <label>Status Filter</label>
-      <choice value="*">All Statuses</choice>
-      <choice value="VALID">VALID</choice>
-      <choice value="EXPIRING_WARNING">EXPIRING_WARNING (&lt;= 30d)</choice>
-      <choice value="EXPIRING_CRITICAL">EXPIRING_CRITICAL (&lt;= 15d)</choice>
-      <choice value="EXPIRED">EXPIRED</choice>
-      <choice value="REVOKED">REVOKED</choice>
-      <choice value="CONNECTION_ERROR">CONNECTION_ERROR</choice>
-      <default>*</default>
-    </input>
-    <input type="text" token="host_filter" searchWhenChanged="true">
-      <label>Search Domain / Host</label>
-      <default>*</default>
-    </input>
-  </fieldset>
-
-  <!-- Row 1: KPI Summary Metrics -->
-  <row>
-    <panel>
-      <single>
-        <title>Monitored Endpoints</title>
-        <search>
-          <query>`ssl_cert_index` `ssl_cert_sourcetype` | stats dc(dest) as count</query>
-          <earliest>$time_tok.earliest$</earliest>
-          <latest>$time_tok.latest$</latest>
-        </search>
-        <option name="colorMode">block</option>
-        <option name="rangeColors">["#1e88e5","#1e88e5"]</option>
-        <option name="underLabel">Unique Hosts Scanned</option>
-      </single>
-    </panel>
-    <panel>
-      <single>
-        <title>Active Certificates</title>
-        <search>
-          <query>`ssl_cert_index` `ssl_cert_sourcetype` status!="CONNECTION_ERROR"
-            | stats latest(status) as status by dest, dest_port
-            | search status="VALID"
-            | stats count</query>
-          <earliest>$time_tok.earliest$</earliest>
-          <latest>$time_tok.latest$</latest>
-        </search>
-        <option name="colorMode">block</option>
-        <option name="rangeColors">["#43a047","#43a047"]</option>
-        <option name="underLabel">Valid &amp; Healthy</option>
-      </single>
-    </panel>
-    <panel>
-      <single>
-        <title>Expiring &lt;= 30 Days</title>
-        <search>
-          <query>`ssl_cert_index` `ssl_cert_sourcetype` status!="CONNECTION_ERROR"
-            | stats latest(days_remaining) as days by dest, dest_port
-            | search days &gt; 0 AND days &lt;= 30
-            | stats count</query>
-          <earliest>$time_tok.earliest$</earliest>
-          <latest>$time_tok.latest$</latest>
-        </search>
-        <option name="colorMode">block</option>
-        <option name="rangeColors">["#000000","#fb8c00"]</option>
-        <option name="rangeValues">[0]</option>
-        <option name="underLabel">Urgent Renewal Needed</option>
-      </single>
-    </panel>
-    <panel>
-      <single>
-        <title>Expired / Revoked</title>
-        <search>
-          <query>`ssl_cert_index` `ssl_cert_sourcetype`
-            | stats latest(status) as status by dest, dest_port
-            | search status="EXPIRED" OR status="REVOKED"
-            | stats count</query>
-          <earliest>$time_tok.earliest$</earliest>
-          <latest>$time_tok.latest$</latest>
-        </search>
-        <option name="colorMode">block</option>
-        <option name="rangeColors">["#000000","#e53935"]</option>
-        <option name="rangeValues">[0]</option>
-        <option name="underLabel">Critical Outages / Revocations</option>
-      </single>
-    </panel>
-  </row>
-
-  <!-- Row 2: Status Breakdown & Cipher Distribution -->
-  <row>
-    <panel>
-      <chart>
-        <title>Expiration Timeline Distribution</title>
-        <search>
-          <query>`ssl_cert_index` `ssl_cert_sourcetype` status!="CONNECTION_ERROR"
-            | stats latest(days_remaining) as days by dest, dest_port
-            | eval Expiry_Bucket=case(
-            days &lt;= 0, "01. Expired",
-            days &lt;= 14, "02. Critical (&lt;= 14d)",
-            days &lt;= 30, "03. High (&lt;= 30d)",
-            days &lt;= 60, "04. Medium (&lt;= 60d)",
-            days &lt;= 90, "05. Approaching (&lt;= 90d)",
-            1=1, "06. Healthy (&gt; 90d)"
-            )
-            | chart count by Expiry_Bucket</query>
-          <earliest>$time_tok.earliest$</earliest>
-          <latest>$time_tok.latest$</latest>
-        </search>
-        <option name="charting.chart">pie</option>
-        <option name="charting.chart.sliceCollapsingThreshold">0</option>
-        <option name="charting.fieldColors">{"01. Expired": #e53935, "02. Critical (&lt;= 14d)":
-          #fb8c00, "03. High (&lt;= 30d)": #fdd835, "06. Healthy (&gt; 90d)": #43a047}</option>
-      </chart>
-    </panel>
-    <panel>
-      <chart>
-        <title>TLS Versions &amp; Cipher Suites</title>
-        <search>
-          <query>`ssl_cert_index` `ssl_cert_sourcetype`
-            | search ssl_version=* ssl_cipher=*
-            | where isnotnull(ssl_version) AND isnotnull(ssl_cipher)
-            AND ssl_version!="" AND ssl_cipher!=""
-            AND ssl_version!="null" AND ssl_cipher!="null"
-            | stats latest(ssl_version) as ssl_version, latest(ssl_cipher) as ssl_cipher by dest,
-            dest_port
-            | chart count over ssl_version by ssl_cipher</query>
-          <earliest>$time_tok.earliest$</earliest>
-          <latest>$time_tok.latest$</latest>
-        </search>
-        <option name="charting.chart">bar</option>
-        <option name="charting.chart.stackMode">stacked</option>
-      </chart>
-    </panel>
-  </row>
-
-  <!-- Row 3: Actionable Certificate Details Table -->
-  <row>
-    <panel>
-      <table>
-        <title>Target Certificate Inventory &amp; Expiry Health</title>
-        <search>
-          <query>`ssl_cert_index` `ssl_cert_sourcetype`
-            | search dest=$host_filter$ OR sni=$host_filter$
-            | stats latest(status) as status,
-            latest(days_remaining) as days_remaining,
-            latest(valid_to) as valid_to,
-            latest(issuer_cn) as issuer_cn,
-            latest(is_self_signed) as is_self_signed,
-            latest(revocation_status) as revocation_status,
-            latest(ssl_version) as ssl_version,
-            latest(ssl_cipher) as ssl_cipher
-            by dest, dest_port, sni
-            | search status=$status_filter$
-            | sort days_remaining asc
-            | eval days_remaining=round(days_remaining, 1)
-            | rename dest as "Target Host", dest_port as "Port", sni as "SNI", status as "Status",
-            days_remaining as "Days Left", valid_to as "Expiry Date", issuer_cn as "CA Issuer",
-            is_self_signed as "Self Signed", revocation_status as "OCSP Status",
-            ssl_version as "TLS Version", ssl_cipher as "Cipher Suite"</query>
-          <earliest>$time_tok.earliest$</earliest>
-          <latest>$time_tok.latest$</latest>
-        </search>
-        <option name="count">20</option>
-        <option name="dataOverlayMode">none</option>
-        <format type="color" field="Days Left">
-          <colorPalette type="minMidMax" maxColor="#43a047" midColor="#fb8c00" minColor="#e53935"
-            midPoint="30" minValue="0"></colorPalette>
-        </format>
-        <format type="color" field="Status">
-          <colorPalette type="map">{"VALID": #43a047, "EXPIRING_WARNING": #fb8c00,
-            "EXPIRING_CRITICAL": #e53935, "EXPIRED": #b71c1c, "REVOKED": #b71c1c,
-            "CONNECTION_ERROR": #8e24aa, "UNKNOWN": #757575}</colorPalette>
-        </format>
-      </table>
-    </panel>
-  </row>
-</form>
+<dashboard version="2" theme="dark">
+    <label>Executive Overview</label>
+    <description>Real-time lifecycle monitoring, trust chain audit, and revocation analysis.</description>
+    <definition><![CDATA[
+{
+    "title": "Executive Overview",
+    "description": "Real-time lifecycle monitoring, trust chain audit, and revocation analysis.",
+    "inputs": {
+        "input_time": {
+            "type": "input.timerange",
+            "title": "Scan Range",
+            "options": {
+                "token": "time_tok",
+                "defaultValue": "-24h@h,now"
+            }
+        },
+        "input_status": {
+            "type": "input.dropdown",
+            "title": "Status Filter",
+            "options": {
+                "token": "status_filter",
+                "defaultValue": "*",
+                "items": [
+                    {
+                        "label": "All Statuses",
+                        "value": "*"
+                    },
+                    {
+                        "label": "VALID",
+                        "value": "VALID"
+                    },
+                    {
+                        "label": "EXPIRING_WARNING (<= 30d)",
+                        "value": "EXPIRING_WARNING"
+                    },
+                    {
+                        "label": "EXPIRING_CRITICAL (<= 15d)",
+                        "value": "EXPIRING_CRITICAL"
+                    },
+                    {
+                        "label": "EXPIRED",
+                        "value": "EXPIRED"
+                    },
+                    {
+                        "label": "REVOKED",
+                        "value": "REVOKED"
+                    },
+                    {
+                        "label": "CONNECTION_ERROR",
+                        "value": "CONNECTION_ERROR"
+                    }
+                ]
+            }
+        },
+        "input_host": {
+            "type": "input.text",
+            "title": "Search Domain / Host",
+            "options": {
+                "token": "host_filter",
+                "defaultValue": "*"
+            }
+        }
+    },
+    "dataSources": {
+        "ds_cim_tstats_base": {
+            "type": "ds.search",
+            "options": {
+                "query": "| tstats `ssl_cert_cim_summariesonly` latest(All_Certificates.SSL.ssl_is_valid) as ssl_is_valid, latest(All_Certificates.SSL.ssl_end_time) as ssl_end_time, latest(All_Certificates.SSL.ssl_version) as ssl_version, latest(All_Certificates.SSL.ssl_cipher) as ssl_cipher from datamodel=Certificates.All_Certificates where `ssl_cert_index` nodename=All_Certificates.SSL by All_Certificates.dest, All_Certificates.dest_port | rename All_Certificates.dest as dest, All_Certificates.dest_port as dest_port | eval days = if(isnotnull(ssl_end_time), round((ssl_end_time - now()) / 86400, 2), null())",
+                "queryParameters": {
+                    "earliest": "$time_tok.earliest$",
+                    "latest": "$time_tok.latest$"
+                }
+            },
+            "name": "CIM Certificates tstats Base"
+        },
+        "ds_monitored_endpoints": {
+            "type": "ds.chain",
+            "options": {
+                "extend": "ds_cim_tstats_base",
+                "query": "| stats dc(dest) as count"
+            },
+            "name": "Monitored Endpoints KPI"
+        },
+        "ds_active_certs": {
+            "type": "ds.chain",
+            "options": {
+                "extend": "ds_cim_tstats_base",
+                "query": "| where ssl_is_valid=\"true\" AND days > 30 | stats count"
+            },
+            "name": "Active Certificates KPI"
+        },
+        "ds_expiring_30d": {
+            "type": "ds.chain",
+            "options": {
+                "extend": "ds_cim_tstats_base",
+                "query": "| where ssl_is_valid=\"true\" AND days > 0 AND days <= 30 | stats count"
+            },
+            "name": "Expiring Within 30 Days KPI"
+        },
+        "ds_expiry_distribution": {
+            "type": "ds.chain",
+            "options": {
+                "extend": "ds_cim_tstats_base",
+                "query": "| where isnotnull(days) | eval Expiry_Bucket=case(days <= 0, \"01. Expired\", days <= 14, \"02. Critical (<= 14d)\", days <= 30, \"03. High (<= 30d)\", days <= 60, \"04. Medium (<= 60d)\", days <= 90, \"05. Approaching (<= 90d)\", 1=1, \"06. Healthy (> 90d)\") | chart count by Expiry_Bucket"
+            },
+            "name": "Expiration Timeline Distribution"
+        },
+        "ds_tls_versions_ciphers": {
+            "type": "ds.chain",
+            "options": {
+                "extend": "ds_cim_tstats_base",
+                "query": "| where isnotnull(ssl_version) AND isnotnull(ssl_cipher) AND ssl_version!=\"\" AND ssl_cipher!=\"\" AND ssl_version!=\"null\" AND ssl_cipher!=\"null\" | chart count over ssl_version by ssl_cipher"
+            },
+            "name": "TLS Versions and Cipher Suites"
+        },
+        "ds_cert_inventory_base": {
+            "type": "ds.search",
+            "options": {
+                "query": "`ssl_cert_monitor_events` | fields dest, dest_port, sni, status, days_remaining, valid_to, issuer_cn, is_self_signed, revocation_status, ssl_version, negotiated_tls_version, ssl_cipher, cipher | eval ssl_version = coalesce(ssl_version, negotiated_tls_version), ssl_cipher = coalesce(ssl_cipher, cipher) | stats latest(status) as status, latest(days_remaining) as days_remaining, latest(valid_to) as valid_to, latest(issuer_cn) as issuer_cn, latest(is_self_signed) as is_self_signed, latest(revocation_status) as revocation_status, latest(ssl_version) as ssl_version, latest(ssl_cipher) as ssl_cipher by dest, dest_port, sni",
+                "queryParameters": {
+                    "earliest": "$time_tok.earliest$",
+                    "latest": "$time_tok.latest$"
+                }
+            },
+            "name": "Certificate Inventory Base"
+        },
+        "ds_expired_revoked": {
+            "type": "ds.chain",
+            "options": {
+                "extend": "ds_cert_inventory_base",
+                "query": "| where status IN (\"EXPIRED\", \"REVOKED\") | stats count"
+            },
+            "name": "Expired and Revoked KPI"
+        },
+        "ds_inventory_table": {
+            "type": "ds.chain",
+            "options": {
+                "extend": "ds_cert_inventory_base",
+                "query": "| eval _host_tok=trim(\"$host_filter$\"), _host_pat=if(_host_tok=\"\" OR _host_tok=\"*\", \"%\", \"%\" . replace(_host_tok, \"[*]\", \"%\") . \"%\"), _status_tok=trim(\"$status_filter$\") | where (_host_pat=\"%\" OR like(lower(dest), lower(_host_pat)) OR like(lower(coalesce(sni, \"\")), lower(_host_pat))) AND (_status_tok=\"\" OR _status_tok=\"*\" OR status=_status_tok) | fields - _host_tok, _host_pat, _status_tok | sort days_remaining asc | eval days_remaining=round(days_remaining, 1) | rename dest as \"Target Host\", dest_port as \"Port\", sni as \"SNI\", status as \"Status\", days_remaining as \"Days Left\", valid_to as \"Expiry Date\", issuer_cn as \"CA Issuer\", is_self_signed as \"Self Signed\", revocation_status as \"OCSP Status\", ssl_version as \"TLS Version\", ssl_cipher as \"Cipher Suite\""
+            },
+            "name": "Target Certificate Inventory Table"
+        }
+    },
+    "visualizations": {
+        "viz_kpi_monitored_endpoints": {
+            "type": "splunk.singlevalue",
+            "title": "Monitored Endpoints",
+            "dataSources": {
+                "primary": "ds_monitored_endpoints"
+            },
+            "options": {
+                "underLabel": "Unique Hosts Scanned",
+                "majorColor": "#1E88E5"
+            }
+        },
+        "viz_kpi_active_certs": {
+            "type": "splunk.singlevalue",
+            "title": "Active Certificates",
+            "dataSources": {
+                "primary": "ds_active_certs"
+            },
+            "options": {
+                "underLabel": "Valid & Healthy",
+                "majorColor": "> majorValue | rangeValue(majorColorEditorConfig)"
+            },
+            "context": {
+                "majorColorEditorConfig": [
+                    {
+                        "to": 1,
+                        "value": "#CBA700"
+                    },
+                    {
+                        "from": 1,
+                        "value": "#118832"
+                    }
+                ]
+            }
+        },
+        "viz_kpi_expiring_30d": {
+            "type": "splunk.singlevalue",
+            "title": "Expiring <= 30 Days",
+            "dataSources": {
+                "primary": "ds_expiring_30d"
+            },
+            "options": {
+                "underLabel": "Urgent Renewal Needed",
+                "majorColor": "> majorValue | rangeValue(majorColorEditorConfig)"
+            },
+            "context": {
+                "majorColorEditorConfig": [
+                    {
+                        "to": 1,
+                        "value": "#118832"
+                    },
+                    {
+                        "from": 1,
+                        "value": "#CBA700"
+                    }
+                ]
+            }
+        },
+        "viz_kpi_expired_revoked": {
+            "type": "splunk.singlevalue",
+            "title": "Expired / Revoked",
+            "dataSources": {
+                "primary": "ds_expired_revoked"
+            },
+            "options": {
+                "underLabel": "Critical Outages / Revocations",
+                "majorColor": "> majorValue | rangeValue(majorColorEditorConfig)"
+            },
+            "context": {
+                "majorColorEditorConfig": [
+                    {
+                        "to": 1,
+                        "value": "#118832"
+                    },
+                    {
+                        "from": 1,
+                        "value": "#D41F1F"
+                    }
+                ]
+            }
+        },
+        "viz_expiry_distribution": {
+            "type": "splunk.pie",
+            "title": "Expiration Timeline Distribution",
+            "dataSources": {
+                "primary": "ds_expiry_distribution"
+            },
+            "options": {
+                "collapseThreshold": 0,
+                "labelDisplay": "valuesAndPercentage",
+                "seriesColorsByField": {
+                    "01. Expired": "#D41F1F",
+                    "02. Critical (<= 14d)": "#D41F1F",
+                    "03. High (<= 30d)": "#CBA700",
+                    "04. Medium (<= 60d)": "#1E88E5",
+                    "05. Approaching (<= 90d)": "#009CEB",
+                    "06. Healthy (> 90d)": "#118832"
+                }
+            }
+        },
+        "viz_tls_versions_ciphers": {
+            "type": "splunk.bar",
+            "title": "TLS Versions & Cipher Suites",
+            "dataSources": {
+                "primary": "ds_tls_versions_ciphers"
+            },
+            "options": {
+                "stackMode": "stacked",
+                "legendDisplay": "right"
+            }
+        },
+        "viz_inventory_table": {
+            "type": "splunk.table",
+            "title": "Target Certificate Inventory & Expiry Health",
+            "dataSources": {
+                "primary": "ds_inventory_table"
+            },
+            "options": {
+                "count": 20,
+                "columnFormat": {
+                    "Days Left": {
+                        "rowBackgroundColors": "> table | seriesByName('Days Left') | rangeValue(daysLeftRowBackgroundColorsEditorConfig)"
+                    },
+                    "Status": {
+                        "rowBackgroundColors": "> table | seriesByName('Status') | matchValue(statusRowBackgroundColorsEditorConfig)"
+                    },
+                    "OCSP Status": {
+                        "rowBackgroundColors": "> table | seriesByName('OCSP Status') | matchValue(ocspStatusRowBackgroundColorsEditorConfig)"
+                    }
+                }
+            },
+            "context": {
+                "daysLeftRowBackgroundColorsEditorConfig": [
+                    {
+                        "to": 15,
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "from": 15,
+                        "to": 30,
+                        "value": "#CBA700"
+                    },
+                    {
+                        "from": 30,
+                        "value": "#118832"
+                    }
+                ],
+                "statusRowBackgroundColorsEditorConfig": [
+                    {
+                        "match": "VALID",
+                        "value": "#118832"
+                    },
+                    {
+                        "match": "EXPIRING_WARNING",
+                        "value": "#CBA700"
+                    },
+                    {
+                        "match": "EXPIRING_CRITICAL",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "EXPIRED",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "REVOKED",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "UNTRUSTED_OR_EXPIRED",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "HANDSHAKE_FAILURE",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "CONNECTION_ERROR",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "CONNECTION_REFUSED",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "ERROR",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "TIMEOUT",
+                        "value": "#CBA700"
+                    }
+                ],
+                "ocspStatusRowBackgroundColorsEditorConfig": [
+                    {
+                        "match": "GOOD",
+                        "value": "#118832"
+                    },
+                    {
+                        "match": "UNKNOWN",
+                        "value": "#CBA700"
+                    },
+                    {
+                        "match": "REVOKED",
+                        "value": "#D41F1F"
+                    },
+                    {
+                        "match": "ERROR",
+                        "value": "#D41F1F"
+                    }
+                ]
+            }
+        }
+    },
+    "layout": {
+        "type": "grid",
+        "options": {},
+        "structure": [
+            {
+                "item": "viz_kpi_monitored_endpoints",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 0,
+                    "w": 360,
+                    "h": 140
+                }
+            },
+            {
+                "item": "viz_kpi_active_certs",
+                "type": "block",
+                "position": {
+                    "x": 360,
+                    "y": 0,
+                    "w": 360,
+                    "h": 140
+                }
+            },
+            {
+                "item": "viz_kpi_expiring_30d",
+                "type": "block",
+                "position": {
+                    "x": 720,
+                    "y": 0,
+                    "w": 360,
+                    "h": 140
+                }
+            },
+            {
+                "item": "viz_kpi_expired_revoked",
+                "type": "block",
+                "position": {
+                    "x": 1080,
+                    "y": 0,
+                    "w": 360,
+                    "h": 140
+                }
+            },
+            {
+                "item": "viz_expiry_distribution",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 140,
+                    "w": 720,
+                    "h": 360
+                }
+            },
+            {
+                "item": "viz_tls_versions_ciphers",
+                "type": "block",
+                "position": {
+                    "x": 720,
+                    "y": 140,
+                    "w": 720,
+                    "h": 360
+                }
+            },
+            {
+                "item": "viz_inventory_table",
+                "type": "block",
+                "position": {
+                    "x": 0,
+                    "y": 500,
+                    "w": 1440,
+                    "h": 460
+                }
+            }
+        ],
+        "globalInputs": [
+            "input_time",
+            "input_status",
+            "input_host"
+        ]
+    }
+}
+    ]]></definition>
+    <assets><![CDATA[{}]]></assets>
+</dashboard>
