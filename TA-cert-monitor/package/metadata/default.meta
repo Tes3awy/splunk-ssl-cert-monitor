@@ -31,7 +31,7 @@ export = system
 access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
-[macros/ssl_cert_index]
+[macros]
 access = read : [ * ], write : [ admin, sc_admin ]
 export = system
 
