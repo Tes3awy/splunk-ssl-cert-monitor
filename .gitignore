@@ -236,3 +236,6 @@ skills-lock.json
 node_modules/
 TA-cert-monitor/package/appserver/static/js/build/custom/TestEndpointControl.js
 
+# Keep UCC dependency manifest tracked
+!TA-cert-monitor/package/lib/
+!TA-cert-monitor/package/lib/requirements.txt
