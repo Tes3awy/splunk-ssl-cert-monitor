@@ -3,18 +3,33 @@
 All notable changes to this project will be documented in this file.
 ## [2.3.0] - 2026-12-03
 
+### Bug Fixes
+
+- *(ta)* Track package/lib/requirements.txt so CI bundles Python lib/
+
+- *(ci)* Use Python 3.13 in release workflow for splunk-sdk 3.x and cffi wheels
+
+
+### Ci
+
+- Modularize workflows on Python 3.13 and align TA requirements
+
+- *(appinspect)* Target cloud vetting tag for x86_64 Python 3.13 TA binaries
+
+## [2.3.0-rc.1] - 2026-12-03
+
+### Documentation
+
+- *(changelog)* Update CHANGELOG.md for v2.2.0 [skip ci]
+
+
 ### Features
 
-- *(ta)* Add live **"Test Endpoint Now"** UCC external custom control (`TestEndpointControl`) in the `cert_checker` input modal backed by the `ta_cert_monitor_test_probe` persistent REST endpoint (with `15.0`s timeout cap and dynamic Splunk Web light/dark theme detection)
-- *(ta)* Add bounded CRL Distribution Points revocation fallback (`check_crl_status`), incomplete server certificate chain detection, and live BadSSL `pytest` integration suite (`tests/test_badssl_integration.py`)
-- *(ta)* Integrate `ta-cert-monitor.log` operational monitoring dashboard in UCC (`globalConfig.json`) and categorized `solnlib.log` telemetry (`events_ingested`, configuration/connection errors)
-- *(app)* Migrate all classic Simple XML views (`welcome.xml`, `cert_audit.xml`, `cert_overview.xml`) to Dashboard Studio (`<dashboard version="2" theme="dark">`) with flat `grid` layouts, `ds.search` / `ds.chain` consolidation, and dynamic semantic threshold coloring
+- *(ta)* Optimize cert checker, add CIM mappings, and verify with badssl integration suite
 
-### Performance & Reliability
+- *(app)* Migrate views to Dashboard Studio and remove temporary React test wrappers
 
-- *(ta)* Optimize `cert_checker_helper.py` with single-trip `load_addon_settings()`, bounded `ThreadPoolExecutor` concurrency, shared read-only `SSLContext` / `OpenerDirector`, short-circuited legacy TLS probing with OpenSSL 3 `@SECLEVEL=0`, and bounded LRU issuer/CRL caches
-- *(ta)* Fix non-`SUCCESSFUL` HTTP 200 OCSP response error reporting and standardize failed-handshake JSON record schemas
-- *(cim)* Align `props.conf`, `eventtypes.conf`, `tags.conf`, and `tstats` macros (`ssl_cert_monitor_events`, `ssl_cert_cim_tstats_inventory`) with Splunk CIM `Certificates` data model compliance
+- Release v2.3.0 Dashboard Studio views, live TLS probe, CIM mapping, and BadSSL tests
 
 ## [2.2.0] - 2026-10-10
 
