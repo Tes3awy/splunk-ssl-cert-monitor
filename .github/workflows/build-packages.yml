@@ -1,0 +1,148 @@
+name: Build Splunk Packages
+
+on:
+  workflow_call:
+    inputs:
+      ta-version:
+        description: "Version string passed to ucc-gen (leading 'v' is stripped automatically)"
+        type: string
+        required: false
+        default: ""
+      python-version:
+        description: "Python version for UCC and Slim"
+        type: string
+        required: false
+        default: "3.13"
+      node-version:
+        description: "Node.js version for TA-cert-monitor custom UI"
+        type: string
+        required: false
+        default: "22"
+      retention-days:
+        description: "Artifact retention period in days"
+        type: number
+        required: false
+        default: 5
+    outputs:
+      ta-filename:
+        description: "Generated TA-cert-monitor tarball filename"
+        value: ${{ jobs.build-ta.outputs.filename }}
+      app-filename:
+        description: "Generated splunk-app-cert-monitor tarball filename"
+        value: ${{ jobs.build-app.outputs.filename }}
+
+permissions:
+  contents: read
+
+jobs:
+  build-ta:
+    name: Build TA-cert-monitor
+    runs-on: ubuntu-latest
+    outputs:
+      filename: ${{ steps.package.outputs.filename }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: "npm"
+          cache-dependency-path: TA-cert-monitor/ui/package-lock.json
+
+      - name: Install UCC Tooling
+        run: |
+          python -m pip install --upgrade pip
+          pip install splunk_add_on_ucc_framework splunk-packaging-toolkit
+
+      - name: Clean Source Artifacts
+        run: |
+          find TA-cert-monitor -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+          find TA-cert-monitor -type f -name "*.py[co]" -delete 2>/dev/null || true
+          find TA-cert-monitor -type f -name ".DS_Store" -delete 2>/dev/null || true
+
+      - name: Build TA-cert-monitor Custom UI
+        working-directory: TA-cert-monitor/ui
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build & Package TA-cert-monitor with UCC
+        id: package
+        env:
+          TA_VERSION: ${{ inputs.ta-version }}
+        run: |
+          mkdir -p dist
+          cd TA-cert-monitor
+          if [ -n "$TA_VERSION" ]; then
+            RESOLVED_VERSION="${TA_VERSION#v}"
+          else
+            RESOLVED_VERSION="$(python -c "import json; print(json.load(open('globalConfig.json', encoding='utf-8'))['meta']['version'])")"
+          fi
+          echo "Building TA-cert-monitor version: ${RESOLVED_VERSION}"
+          ucc-gen build --ta-version "${RESOLVED_VERSION}"
+          rm -rf output/TA-cert-monitor/lib/bin 2>/dev/null || true
+
+          # Fail fast if required runtime dependencies or custom UI bundle are missing
+          test -d output/TA-cert-monitor/lib/splunklib
+          test -d output/TA-cert-monitor/lib/cryptography
+          test -f output/TA-cert-monitor/appserver/static/js/build/custom/TestEndpointControl.js
+
+          ucc-gen package --path output/TA-cert-monitor
+          mv TA-cert-monitor-*.tar.gz ../dist/
+          echo "filename=$(basename ../dist/TA-cert-monitor-*.tar.gz)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload TA Package Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ta-package
+          path: dist/TA-cert-monitor-*.tar.gz
+          retention-days: ${{ inputs.retention-days }}
+          if-no-files-found: error
+
+  build-app:
+    name: Build splunk-app-cert-monitor
+    runs-on: ubuntu-latest
+    outputs:
+      filename: ${{ steps.package.outputs.filename }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Install Slim Tooling
+        run: |
+          python -m pip install --upgrade pip
+          pip install splunk-packaging-toolkit
+
+      - name: Clean Source Artifacts
+        run: |
+          find splunk-app-cert-monitor -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+          find splunk-app-cert-monitor -type f -name "*.py[co]" -delete 2>/dev/null || true
+          find splunk-app-cert-monitor -type f -name ".DS_Store" -delete 2>/dev/null || true
+
+      - name: Validate & Package splunk-app-cert-monitor with Slim
+        id: package
+        run: |
+          slim validate splunk-app-cert-monitor
+          mkdir -p dist
+          slim package -o dist/ splunk-app-cert-monitor
+          echo "filename=$(basename dist/splunk-app-cert-monitor-*.tar.gz)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload App Package Artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-package
+          path: dist/splunk-app-cert-monitor-*.tar.gz
+          retention-days: ${{ inputs.retention-days }}
+          if-no-files-found: error

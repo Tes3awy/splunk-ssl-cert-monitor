@@ -1,0 +1,136 @@
+name: Inspect Splunk Packages
+
+on:
+  workflow_call:
+    inputs:
+      ta-filename:
+        description: "Filename of the built TA-cert-monitor tarball inside the ta-package artifact"
+        type: string
+        required: true
+      app-filename:
+        description: "Filename of the built splunk-app-cert-monitor tarball inside the app-package artifact"
+        type: string
+        required: true
+      python-version:
+        description: "Python version for Splunk AppInspect"
+        type: string
+        required: false
+        default: "3.13"
+      included-tags:
+        description: "AppInspect --included-tags value (leave empty to run all default tags)"
+        type: string
+        required: false
+        default: ""
+      report-prefix:
+        description: "Prefix for uploaded AppInspect report artifact names"
+        type: string
+        required: false
+        default: "inspect"
+      retention-days:
+        description: "Report artifact retention period in days"
+        type: number
+        required: false
+        default: 7
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    name: Inspect ${{ matrix.target.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - name: TA-cert-monitor
+            artifact: ta-package
+            filename: ${{ inputs.ta-filename }}
+            report: TA-cert-monitor-report.json
+          - name: splunk-app-cert-monitor
+            artifact: app-package
+            filename: ${{ inputs.app-filename }}
+            report: splunk-app-cert-monitor-report.json
+    steps:
+      - name: Download Built Package
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ matrix.target.artifact }}
+          path: dist
+
+      - name: Install System Dependencies (libmagic)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libmagic1
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Install Splunk AppInspect
+        run: |
+          python -m pip install --upgrade pip
+          pip install splunk-appinspect
+
+      - name: Execute Splunk AppInspect
+        env:
+          PACKAGE_FILE: ${{ matrix.target.filename }}
+          REPORT_FILE: ${{ matrix.target.report }}
+          INCLUDED_TAGS: ${{ inputs.included-tags }}
+        run: |
+          mkdir -p inspect-reports
+          ARGS=(--mode precert --output-file "inspect-reports/$REPORT_FILE" --data-format json)
+          if [ -n "$INCLUDED_TAGS" ]; then
+            ARGS+=(--included-tags "$INCLUDED_TAGS")
+          fi
+          "$pythonLocation/bin/splunk-appinspect" inspect "dist/$PACKAGE_FILE" "${ARGS[@]}" || true
+
+      - name: Verify Zero Failures
+        env:
+          TARGET_NAME: ${{ matrix.target.name }}
+          REPORT_FILE: ${{ matrix.target.report }}
+        run: |
+          python - <<'EOF'
+          import json, os, sys
+
+          target = os.environ["TARGET_NAME"]
+          report_path = os.path.join("inspect-reports", os.environ["REPORT_FILE"])
+
+          if not os.path.exists(report_path):
+              print(f"ERROR: AppInspect report not found at {report_path}. Check the previous step logs.")
+              sys.exit(1)
+
+          with open(report_path, "r", encoding="utf-8") as f:
+              data = json.load(f)
+
+          summary = data.get("summary", {})
+          failures = summary.get("failure", 0)
+          errors = summary.get("error", 0)
+          future_failures = summary.get("future_failure", 0)
+          warnings = summary.get("warning", 0)
+          print(
+              f"{target} Results -> Errors: {errors}, Failures: {failures}, "
+              f"Future Failures: {future_failures}, Warnings: {warnings}"
+          )
+
+          for report in data.get("reports", []):
+              for group in report.get("groups", []):
+                  for check in group.get("checks", []):
+                      result = check.get("result")
+                      if result in ("failure", "error"):
+                          print(f"  [{result.upper()}] {check.get('name')}")
+                          for msg in check.get("messages", []):
+                              print(f"    - {msg.get('message')}")
+
+          if failures > 0 or errors > 0:
+              sys.exit(1)
+          EOF
+
+      - name: Upload Inspection Report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.report-prefix }}-${{ matrix.target.name }}-report
+          path: inspect-reports/${{ matrix.target.report }}
+          retention-days: ${{ inputs.retention-days }}

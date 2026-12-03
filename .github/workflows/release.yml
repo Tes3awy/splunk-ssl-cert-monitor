@@ -6,57 +6,73 @@ on:
       - "v*.*.*"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  build-and-release:
-    name: Build Packages & Publish Release
-    runs-on: ubuntu-latest
+  build:
+    name: Build Release Packages
+    uses: ./.github/workflows/build-packages.yml
+    with:
+      ta-version: ${{ github.ref_name }}
+      retention-days: 1
 
+  inspect:
+    name: Inspect Release Packages
+    needs: build
+    uses: ./.github/workflows/inspect-packages.yml
+    with:
+      ta-filename: ${{ needs.build.outputs.ta-filename }}
+      app-filename: ${{ needs.build.outputs.app-filename }}
+      report-prefix: release-inspect
+      retention-days: 7
+
+  publish:
+    name: Generate Changelog & Publish Release
+    runs-on: ubuntu-latest
+    needs: [build, inspect]
+    permissions:
+      contents: write
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
+
+      - name: Download Release Packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: "*-package"
+          path: dist
+          merge-multiple: true
+
+      - name: Verify Tag & Package Version Parity
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          TA_FILENAME: ${{ needs.build.outputs.ta-filename }}
+          APP_FILENAME: ${{ needs.build.outputs.app-filename }}
+        run: |
+          TAG_VERSION="${TAG_NAME#v}"
+          BASE_VERSION="${TAG_VERSION%%-*}"
+          echo "Tag: ${TAG_NAME} | Base Version: ${BASE_VERSION}"
+          echo "TA Archive: ${TA_FILENAME} | App Archive: ${APP_FILENAME}"
+
+          test -f "dist/${TA_FILENAME}"
+          test -f "dist/${APP_FILENAME}"
+
+          if [[ "${APP_FILENAME}" != *"${BASE_VERSION}"* ]]; then
+            echo "ERROR: ${APP_FILENAME} does not match tag base version ${BASE_VERSION}. Update splunk-app-cert-monitor/app.manifest and default/app.conf."
+            exit 1
+          fi
 
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
           python-version: "3.13"
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: "npm"
-          cache-dependency-path: TA-cert-monitor/ui/package-lock.json
-
-      - name: Install Tooling
+      - name: Install Changelog Tooling
         run: |
           python -m pip install --upgrade pip
-          pip install splunk_add_on_ucc_framework splunk-packaging-toolkit git-cliff
-
-      - name: Clean old packages
-        run: rm -f *.tar.gz
-
-      - name: Build TA-cert-monitor Custom UI
-        working-directory: TA-cert-monitor/ui
-        run: |
-          npm ci
-          npm run build
-
-      - name: Build & Package TA-cert-monitor with UCC
-        run: |
-          mkdir -p dist
-          cd TA-cert-monitor
-          ucc-gen build --ta-version "${GITHUB_REF_NAME#v}"
-          rm -rf output/TA-cert-monitor/lib/bin 2>/dev/null || true
-          ucc-gen package --path output/TA-cert-monitor
-          mv TA-cert-monitor-*.tar.gz ../dist/
-
-      - name: Build splunk-app-cert-monitor with Slim
-        run: |
-          slim package -o dist/ splunk-app-cert-monitor
+          pip install git-cliff
 
       - name: Generate Changelog
         run: |
@@ -72,9 +88,11 @@ jobs:
           git push origin HEAD:main || true
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           body_path: RELEASE_NOTES.md
           files: dist/*.tar.gz
+          fail_on_unmatched_files: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

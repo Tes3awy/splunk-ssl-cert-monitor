@@ -1,11 +1,15 @@
-name: Security & AppInspect Pipeline
+name: Security CI
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
 
 jobs:
   sast-and-secrets:
@@ -13,20 +17,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
       - name: Secret Scanning (Gitleaks)
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
-          python-version: "3.9"
-          cache: "pip"
+          python-version: "3.13"
 
       - name: Install Analysis Tools
         run: |
@@ -35,60 +38,21 @@ jobs:
 
       - name: Run Bandit SAST
         run: |
-          bandit -r TA-cert-monitor/package/bin -ll -ii -v
+          bandit -r TA-cert-monitor/package/bin -ll -ii -v      
 
-      - name: Run Dependency Audit (SCA)
-        if: hashFiles('requirements.txt') != ''
+      - name: Run Python Dependency Audit (SCA)
+        if: hashFiles('TA-cert-monitor/package/lib/requirements.txt') != ''
         run: |
-          pip-audit -r requirements.txt
+          pip-audit -r TA-cert-monitor/package/lib/requirements.txt
 
-  appinspect:
-    name: Splunk AppInspect Gate
-    runs-on: ubuntu-latest
-    needs: sast-and-secrets
-    strategy:
-      matrix:
-        target:
-          - dir: "TA-cert-monitor/package"
-            pkg: "TA-cert-monitor"
-          - dir: "splunk-app-cert-monitor"
-            pkg: "splunk-app-cert-monitor"
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Set up Node.js
+        if: hashFiles('TA-cert-monitor/ui/package-lock.json') != ''
+        uses: actions/setup-node@v7
         with:
-          python-version: "3.9"
+          node-version: "22"
 
-      - name: Install AppInspect CLI
+      - name: Run UI Dependency Audit (SCA)
+        if: hashFiles('TA-cert-monitor/ui/package-lock.json') != ''
+        working-directory: TA-cert-monitor/ui
         run: |
-          pip install splunk-appinspect
-
-      - name: Build Test Tarball
-        run: |
-          tar --exclude='.git*' \
-              --exclude='*.pyc' \
-              --exclude='__pycache__' \
-              -czf ${{ matrix.pkg }}.tar.gz -C ${{ matrix.dir }} .
-
-      - name: Run AppInspect Precog Check
-        run: |
-          splunk-appinspect inspect ${{ matrix.pkg }}.tar.gz \
-            --mode precert \
-            --included-tags splunk_appinspect \
-            --output-file appinspect_report.json
-
-      - name: Validate AppInspect Exit Code
-        run: |
-          python -c '
-          import json, sys
-          with open("appinspect_report.json") as f:
-              data = json.load(f)
-          failures = data.get("summary", {}).get("failure", 0)
-          errors = data.get("summary", {}).get("error", 0)
-          print(f"AppInspect Failures: {failures}, Errors: {errors}")
-          if failures > 0 or errors > 0:
-              sys.exit(1)
-          '
+          npm audit --audit-level=high
