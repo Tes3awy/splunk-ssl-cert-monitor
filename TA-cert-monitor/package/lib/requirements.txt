@@ -3,7 +3,7 @@ solnlib==8.2.1
 splunktaucclib==8.2.0
 cryptography==50.0.2
 requests==2.34.2
-certifi==2026.7.22
+certifi==2026.10.18
 charset-normalizer==3.5.3
 idna==3.20
 packaging==26.4
