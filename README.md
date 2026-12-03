@@ -48,8 +48,8 @@ This solution is split into two modular packages following Splunk architectural 
 
 1. Log in to your Splunk Search Head or Heavy Forwarder as an administrator.
 2. Navigate to **Apps > Manage Apps > Install App from File**.
-3. Upload `TA-cert-monitor-2.2.0.tar.gz` and click **Upload**.
-4. Repeat the process to upload `splunk-app-cert-monitor-2.2.0.tar.gz`.
+3. Upload `TA-cert-monitor-2.3.0.tar.gz` and click **Upload**.
+4. Repeat the process to upload `splunk-app-cert-monitor-2.3.0.tar.gz`.
 5. Restart Splunk if prompted.
 
 ### Option 2: Command Line (CLI)
@@ -57,8 +57,8 @@ This solution is split into two modular packages following Splunk architectural 
 Extract both packages into `$SPLUNK_HOME/etc/apps/`:
 
 ```bash
-tar -xzvf TA-cert-monitor-2.2.0.tar.gz -C $SPLUNK_HOME/etc/apps/
-tar -xzvf splunk-app-cert-monitor-2.2.0.tar.gz -C $SPLUNK_HOME/etc/apps/
+tar -xzvf TA-cert-monitor-2.3.0.tar.gz -C $SPLUNK_HOME/etc/apps/
+tar -xzvf splunk-app-cert-monitor-2.3.0.tar.gz -C $SPLUNK_HOME/etc/apps/
 $SPLUNK_HOME/bin/splunk restart
 ```
 
@@ -82,10 +82,12 @@ By default, the dashboard and alerts search using the `ssl_cert_index` macro (de
    - Target Host / IP: Hostname or IP address (e.g., `api.example.com` or `10.0.0.25`).
    - Port: SSL/TLS port (Default: `443`).
    - SNI: Server Name Indication string (defaults to Target Host if left blank).
-   - Interval: Polling frequency in seconds (e.g., `86400` for once every 24 hours).
+   - Connection Timeout: Connection timeout in seconds (Default: `10`, range `5-300`).
    - Strict Root Verification: Check `true` for standard CA trust validation. Leave unchecked (`false`) to audit internal PKI or self-signed certs.
    - Audit Legacy Protocols: Actively probe the endpoint for deprecated TLS 1.0 and TLS 1.1 support.
-   - Index: Choose your destination index.
+   - Connectivity Check (**Test Endpoint Now**): Optionally run a live TLS handshake against the configured host and port before saving (capped at `15.0`s).
+   - Scan Interval: Polling frequency in seconds (Default: `86400` / 24 hours).
+   - Index: Choose your destination index (Default: `ssl_cert`).
 
 ## Via `inputs.conf` Directly
 
