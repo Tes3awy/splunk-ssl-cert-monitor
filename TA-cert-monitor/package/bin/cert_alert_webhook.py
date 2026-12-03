@@ -134,7 +134,7 @@ def send_webhook(url, payload, auth_token=None, proxy_url=None, timeout=15):
 
     headers = {
         "Content-Type": "application/json; charset=utf-8",
-        "User-Agent": "Splunk-TA-cert-monitor-Webhook/2.2.0",
+        "User-Agent": "Splunk-TA-cert-monitor-Webhook/2.3.0",
         "Accept": "application/json",
     }
 

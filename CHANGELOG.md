@@ -1,6 +1,21 @@
 # Changelog
 
 All notable changes to this project will be documented in this file.
+## [2.3.0] - 2026-12-03
+
+### Features
+
+- *(ta)* Add live **"Test Endpoint Now"** UCC external custom control (`TestEndpointControl`) in the `cert_checker` input modal backed by the `ta_cert_monitor_test_probe` persistent REST endpoint (with `15.0`s timeout cap and dynamic Splunk Web light/dark theme detection)
+- *(ta)* Add bounded CRL Distribution Points revocation fallback (`check_crl_status`), incomplete server certificate chain detection, and live BadSSL `pytest` integration suite (`tests/test_badssl_integration.py`)
+- *(ta)* Integrate `ta-cert-monitor.log` operational monitoring dashboard in UCC (`globalConfig.json`) and categorized `solnlib.log` telemetry (`events_ingested`, configuration/connection errors)
+- *(app)* Migrate all classic Simple XML views (`welcome.xml`, `cert_audit.xml`, `cert_overview.xml`) to Dashboard Studio (`<dashboard version="2" theme="dark">`) with flat `grid` layouts, `ds.search` / `ds.chain` consolidation, and dynamic semantic threshold coloring
+
+### Performance & Reliability
+
+- *(ta)* Optimize `cert_checker_helper.py` with single-trip `load_addon_settings()`, bounded `ThreadPoolExecutor` concurrency, shared read-only `SSLContext` / `OpenerDirector`, short-circuited legacy TLS probing with OpenSSL 3 `@SECLEVEL=0`, and bounded LRU issuer/CRL caches
+- *(ta)* Fix non-`SUCCESSFUL` HTTP 200 OCSP response error reporting and standardize failed-handshake JSON record schemas
+- *(cim)* Align `props.conf`, `eventtypes.conf`, `tags.conf`, and `tstats` macros (`ssl_cert_monitor_events`, `ssl_cert_cim_tstats_inventory`) with Splunk CIM `Certificates` data model compliance
+
 ## [2.2.0] - 2026-10-10
 
 ### Bug Fixes

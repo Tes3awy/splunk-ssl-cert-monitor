@@ -216,6 +216,16 @@
                             "required": false
                         },
                         {
+                            "type": "custom",
+                            "field": "test_endpoint_probe",
+                            "label": "Connectivity Check",
+                            "help": "Run a live TLS handshake against the configured host and port before saving.",
+                            "options": {
+                                "src": "TestEndpointControl",
+                                "type": "external"
+                            }
+                        },
+                        {
                             "type": "interval",
                             "field": "interval",
                             "label": "Scan Interval",
@@ -283,13 +293,26 @@
                     "delete"
                 ]
             }
+        },
+        "dashboard": {
+            "panels": [
+                {
+                    "name": "default"
+                }
+            ],
+            "settings": {
+                "error_panel_log_lvl": [
+                    "ERROR",
+                    "CRITICAL"
+                ]
+            }
         }
     },
     "meta": {
         "displayName": "Splunk Add-on for SSL/TLS Certificate Monitoring",
         "name": "TA-cert-monitor",
         "restRoot": "ta_cert_monitor",
-        "version": "2.2.0",
+        "version": "2.3.0",
         "schemaVersion": "0.0.10",
         "hideUCCVersion": false,
         "checkForUpdates": true,

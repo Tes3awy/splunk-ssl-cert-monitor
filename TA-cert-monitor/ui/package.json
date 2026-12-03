@@ -1,0 +1,26 @@
+{
+  "name": "ta-cert-monitor-custom-ui",
+  "version": "2.3.0",
+  "private": true,
+  "description": "UCC external custom controls for TA-cert-monitor",
+  "scripts": {
+    "build": "webpack --mode production"
+  },
+  "dependencies": {
+    "@splunk/react-ui": "5.18.0",
+    "@splunk/splunk-utils": "^3.4.0",
+    "@splunk/themes": "1.13.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "styled-components": "5.3.11"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.26.0",
+    "@babel/preset-env": "^7.26.0",
+    "@babel/preset-react": "^7.26.0",
+    "babel-loader": "^9.2.1",
+    "terser-webpack-plugin": "^5.3.10",
+    "webpack": "^5.97.1",
+    "webpack-cli": "^5.1.4"
+  }
+}

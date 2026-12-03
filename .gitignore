@@ -227,3 +227,12 @@ $RECYCLE.BIN/
 
 # Windows shortcuts
 *.lnk
+
+# Skills
+.agents
+skills-lock.json
+
+### Node ###
+node_modules/
+TA-cert-monitor/package/appserver/static/js/build/custom/TestEndpointControl.js
+
