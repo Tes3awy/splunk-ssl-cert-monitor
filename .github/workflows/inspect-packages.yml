@@ -17,10 +17,10 @@ on:
         required: false
         default: "3.13"
       included-tags:
-        description: "AppInspect --included-tags value (leave empty to run all default tags)"
+        description: "AppInspect --included-tags value (defaults to cloud for Splunkbase/Cloud vetting)"
         type: string
         required: false
-        default: ""
+        default: "cloud"
       report-prefix:
         description: "Prefix for uploaded AppInspect report artifact names"
         type: string
